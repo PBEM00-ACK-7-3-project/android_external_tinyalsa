@@ -121,7 +121,7 @@ static void mixer_cleanup_control(struct mixer_ctl *ctl)
     }
 }
 
-static void mixer_grp_close(struct mixer *mixer, struct mixer_ctl_group *grp)
+static void mixer_grp_close(struct mixer_ctl_group *grp)
 {
     unsigned int n;
 
@@ -135,8 +135,6 @@ static void mixer_grp_close(struct mixer *mixer, struct mixer_ctl_group *grp)
     }
 
     free(grp);
-
-    mixer->is_card_info_retrieved = false;
 }
 
 /** Closes a mixer returned by @ref mixer_open.
@@ -150,12 +148,12 @@ void mixer_close(struct mixer *mixer)
 
     if (mixer->fd >= 0 && mixer->h_grp)
         mixer->h_grp->ops->close(mixer->h_grp->data);
-    mixer_grp_close(mixer, mixer->h_grp);
+    mixer_grp_close(mixer->h_grp);
 
 #ifdef TINYALSA_USES_PLUGINS
     if (mixer->v_grp)
         mixer->v_grp->ops->close(mixer->v_grp->data);
-    mixer_grp_close(mixer, mixer->v_grp);
+    mixer_grp_close(mixer->v_grp);
 #endif
 
     free(mixer);
@@ -183,6 +181,7 @@ static int add_controls(struct mixer *mixer, struct mixer_ctl_group *grp)
     const unsigned int old_count = grp->count;
     unsigned int new_count;
     unsigned int n;
+    int saved_errno;
 
     memset(&elist, 0, sizeof(elist));
     if (grp->ops->ioctl(grp->data, SNDRV_CTL_IOCTL_ELEM_LIST, &elist) < 0)
@@ -234,6 +233,7 @@ static int add_controls(struct mixer *mixer, struct mixer_ctl_group *grp)
     return 0;
 
 fail_extend:
+    saved_errno = errno;
     /* cleanup the control we failed on but leave the ones that were already
      * added. Also no advantage to shrinking the resized memory block, we
      * might want to extend the controls again later
@@ -242,9 +242,12 @@ fail_extend:
 
     grp->count = n;   /* keep controls we successfully added */
     mixer->total_count += (n - old_count);
+    errno = saved_errno;
     /* fall through... */
 fail:
+    saved_errno = errno;
     free(eid);
+    errno = saved_errno;
     return -1;
 }
 
@@ -252,53 +255,71 @@ static int mixer_grp_open(struct mixer *mixer, unsigned int card, bool is_hw)
 {
     struct mixer_ctl_group *grp = NULL;
     const struct mixer_ops *ops = NULL;
+    struct snd_ctl_card_info card_info;
     void *data = NULL;
-    int fd, ret;
+    int fd = -1, ret, saved_errno;
 
     grp = calloc(1, sizeof(*grp));
     if (!grp)
         return -ENOMEM;
 
     if (is_hw) {
-        mixer->fd = -1;
         fd = mixer_hw_open(card, &data, &ops);
         if (fd < 0) {
             ret = fd;
             goto err_open;
         }
-        mixer->fd = fd;
-        mixer->h_grp = grp;
     }
 #ifdef TINYALSA_USES_PLUGINS
     else {
         ret = mixer_plugin_open(card, &data, &ops);
         if (ret < 0)
             goto err_open;
-        mixer->v_grp = grp;
     }
 #endif
     grp->ops = ops;
     grp->data = data;
 
     if (!mixer->is_card_info_retrieved) {
+        memset(&card_info, 0, sizeof(card_info));
         ret = grp->ops->ioctl(data, SNDRV_CTL_IOCTL_CARD_INFO,
-                              &mixer->card_info);
+                              &card_info);
         if (ret < 0)
             goto err_card_info;
-        mixer->is_card_info_retrieved = true;
     }
 
     ret = add_controls(mixer, grp);
     if (ret < 0)
         goto err_card_info;
 
+    /* Publish ownership only after the group is fully initialized. */
+    if (is_hw) {
+        mixer->fd = fd;
+        mixer->h_grp = grp;
+    }
+#ifdef TINYALSA_USES_PLUGINS
+    else {
+        mixer->v_grp = grp;
+    }
+#endif
+    if (!mixer->is_card_info_retrieved) {
+        mixer->card_info = card_info;
+        mixer->is_card_info_retrieved = true;
+    }
     return 0;
 
 err_card_info:
+    saved_errno = errno;
+    mixer->total_count -= grp->count;
     grp->ops->close(grp->data);
+    mixer_grp_close(grp);
+    errno = saved_errno;
+    return ret;
 
 err_open:
+    saved_errno = errno;
     free(grp);
+    errno = saved_errno;
     return ret;
 
 }
@@ -311,11 +332,12 @@ err_open:
 struct mixer *mixer_open(unsigned int card)
 {
     struct mixer *mixer = NULL;
-    int h_status, v_status = -1;
+    int h_status, v_status = -1, saved_errno;
 
     mixer = calloc(1, sizeof(*mixer));
     if (!mixer)
         goto fail;
+    mixer->fd = -1;
 
     h_status = mixer_grp_open(mixer, card, true);
 
@@ -330,8 +352,10 @@ struct mixer *mixer_open(unsigned int card)
     return mixer;
 
 fail:
+    saved_errno = errno;
     if (mixer)
         mixer_close(mixer);
+    errno = saved_errno;
 
     return NULL;
 }
