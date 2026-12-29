@@ -30,6 +30,21 @@ sudo make install
 sudo ldconfig
 ```
 
+### Android integration
+
+This source tree replaces the TinyALSA project at `external/tinyalsa` and is
+based on AOSP's modern TinyALSA sources from `android-17.0.0_r1`. It builds the
+standard `libtinyalsa` and `libtinyalsa_headers` modules, plus `tinyplay`,
+`tinycap`, `tinymix`, `tinypcminfo`, and `tinyhostless`. The library supports
+host, vendor, and product variants. A 64-bit vendor consumer installs the shared library at
+`/vendor/lib64/libtinyalsa.so` through its normal Soong dependency.
+
+The PCM API uses the modern configuration layout, frame-based I/O, and
+`const struct pcm_config *pcm_get_config(const struct pcm *)`. There is no
+compatibility layer for the previous Android TinyALSA ABI; consumers must be
+rebuilt against the supplied headers. The mixer initialization fix is part of
+the C sources and requires no runtime relinking or private library directory.
+
 ### Installing
 
 TinyALSA is now available as a set of the following [Debian](https://en.wikipedia.org/wiki/Debian)
