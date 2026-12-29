@@ -91,12 +91,12 @@ struct snd_dev_def_card {
 };
 
 struct snd_dev_def pcm_devs[] = {
-    {100, NODE_TYPE_PLUGIN, "PCM100", "libtinyalsav2_example_plugin_pcm.so", 1, 0},
+    {100, NODE_TYPE_PLUGIN, "PCM100", "libtinyalsa_example_plugin_pcm.so", 1, 0},
     /* Add other plugin info here */
 };
 
 struct snd_dev_def mixer_dev =
-    {VIRTUAL_SND_CARD_ID, NODE_TYPE_PLUGIN, "virtual-snd-card", "libtinyalsav2_example_plugin_mixer.so", 0, 0};
+    {VIRTUAL_SND_CARD_ID, NODE_TYPE_PLUGIN, "virtual-snd-card", "libtinyalsa_example_plugin_mixer.so", 0, 0};
 
 void *snd_card_def_open_card(unsigned int card)
 {
